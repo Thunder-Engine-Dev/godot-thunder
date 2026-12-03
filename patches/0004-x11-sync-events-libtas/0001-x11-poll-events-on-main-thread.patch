@@ -1,0 +1,78 @@
+diff --git a/main/main.cpp b/main/main.cpp
+index b494a325980e53fcfb814837e2d4afd303c67b8c..02a3724542454b9305a2235e03ea905e77012fb6 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -666,6 +666,7 @@ void Main::print_help(const char *p_binary) {
+ 	print_help_option("--remote-debug <uri>", "Remote debug (<protocol>://<host/IP>[:<port>], e.g. tcp://127.0.0.1:6007).\n");
+ #endif
+ 	print_help_option("--single-threaded-scene", "Force scene tree to run in single-threaded mode. Sub-thread groups are disabled and run on the main thread.\n");
++	print_help_option("--single-threaded-input", "Poll input events on the main thread once per frame instead of in a separate thread, so an input event always arrives in the same frame (needed for TAS tools such as libTAS). Currently only implemented for X11.\n");
+ #ifdef DEBUG_ENABLED
+ 	print_help_option("--debug-collisions", "Show collision shapes when running the scene.\n", CLI_OPTION_AVAILABILITY_TEMPLATE_DEBUG);
+ 	print_help_option("--debug-paths", "Show path lines when running the scene.\n", CLI_OPTION_AVAILABILITY_TEMPLATE_DEBUG);
+@@ -1616,6 +1617,8 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 			}
+ 		} else if (arg == "--single-threaded-scene") {
+ 			single_threaded_scene = true;
++		} else if (arg == "--single-threaded-input") {
++			// Handled by the display server (see DisplayServerX11), which reads the command line itself.
+ 		} else if (arg == "--build-solutions") { // Build the scripting solution such C#
+ 
+ 			auto_build_solutions = true;
+diff --git a/platform/linuxbsd/x11/display_server_x11.cpp b/platform/linuxbsd/x11/display_server_x11.cpp
+index 65c9a3eda4f98c3a52541e8c4a93a248375f3ed2..fbea7b00825594bca84c13845f59426a084ce25b 100644
+--- a/platform/linuxbsd/x11/display_server_x11.cpp
++++ b/platform/linuxbsd/x11/display_server_x11.cpp
+@@ -4937,6 +4937,10 @@ void DisplayServerX11::process_events() {
+ 	{
+ 		// Block events polling while flushing events.
+ 		MutexLock mutex_lock(events_mutex);
++		if (events_sync) {
++			// No events thread: gather everything pending right now, on this thread.
++			_check_pending_events(polled_events);
++		}
+ 		events = polled_events;
+ 		polled_events.clear();
+ 	}
+@@ -7428,7 +7432,11 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, DisplayServ
+ 	while (XCheckTypedEvent(x11_display, ConfigureNotify, &config_event)) {
+ 		_window_changed(&config_event);
+ 	}
+-	events_thread.start(_poll_events_thread, this);
++	events_sync = OS::get_singleton()->get_cmdline_args().find("--single-threaded-input") != nullptr;
++	if (!events_sync) {
++		events_thread.start(_poll_events_thread, this);
++		events_thread_started = true;
++	}
+ 
+ 	_update_real_mouse_position(windows[DisplayServerEnums::MAIN_WINDOW_ID]);
+ 
+@@ -7473,8 +7481,10 @@ DisplayServerX11::~DisplayServerX11() {
+ 	_clipboard_transfer_ownership(XA_PRIMARY, x11_main_window);
+ 	_clipboard_transfer_ownership(XInternAtom(x11_display, "CLIPBOARD", 0), x11_main_window);
+ 
+-	events_thread_done.set();
+-	events_thread.wait_to_finish();
++	if (events_thread_started) {
++		events_thread_done.set();
++		events_thread.wait_to_finish();
++	}
+ 
+ 	if (native_menu) {
+ 		memdelete(native_menu);
+diff --git a/platform/linuxbsd/x11/display_server_x11.h b/platform/linuxbsd/x11/display_server_x11.h
+index c63be3503e4cc05086df421b315e85d792fb5cf2..fbd34666bbac1b42de58b0ccd489d3e41e9c0d71 100644
+--- a/platform/linuxbsd/x11/display_server_x11.h
++++ b/platform/linuxbsd/x11/display_server_x11.h
+@@ -367,6 +367,11 @@ class DisplayServerX11 : public DisplayServer {
+ 	mutable Mutex events_mutex;
+ 	Thread events_thread;
+ 	SafeFlag events_thread_done;
++	// Set by --single-threaded-input: X11 events are polled on the main thread, once per frame,
++	// instead of by events_thread. This makes the frame an input event is delivered in deterministic,
++	// which is required to keep TAS tools (e.g. libTAS) in sync.
++	bool events_sync = false;
++	bool events_thread_started = false;
+ 	LocalVector<XEvent> polled_events;
+ 	static void _poll_events_thread(void *ud);
+ 	bool _wait_for_events(int timeout_seconds = 1, int timeout_microseconds = 0) const;

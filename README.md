@@ -8,6 +8,7 @@ Patch set for Godot used by Thunder Engine. No Godot fork: upstream is cloned in
   - `0001-opus-audio` — Opus audio module (`AudioStreamOpus`, libopus/libopusfile in thirdparty).
   - `0002-pixel-snap-2d` — 2D pixel-snap modes (`snap_2d_transforms_mode`, screen-space snapping, GPU particles).
   - `0003-low-latency-present` — lower input latency with V-Sync: Vulkan `present_wait` / D3D12 waitable swapchain, optional late frame start (`rendering/rendering_device/vsync/low_latency`, env `GODOT_LOW_LATENCY=0|1|2`).
+  - `0004-x11-sync-events-libtas` — deterministic X11 input for TAS tools (libTAS): with `--single-threaded-input` the X11 events thread is not started and events are polled on the main thread once per frame, so an input event always arrives in the same frame. Without the argument nothing changes.
 - `scripts/prepare-source.sh <ref> <dir>` — clone upstream + apply patches (use locally too).
 - `.github/workflows/build.yml` — build and release.
 
